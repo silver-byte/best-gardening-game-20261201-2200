@@ -6,6 +6,7 @@ import { createGarden, TOOL_FERTILIZE, TOOL_HARVEST, TOOL_PLANT, TOOL_SHOVEL, TO
 import { createRenderer } from './render3d.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
+import { startLoop } from './loop.js';
 import { stageShot } from './shots.js';
 import { createRandom } from './random.js';
 import { CROPS } from './config.js';
@@ -40,8 +41,9 @@ function zoom(dy) {
 
 const input = createInput(canvas, { orbit, zoom });
 const garden = createGarden(createRandom(seed));
-let lastTime = performance.now();
-let endDayCooldown = 0;
+// the end-of-day cooldown is shared between the day button and the loop's per-frame tick,
+// so it lives on a mutable holder the loop mutates in place.
+const loopState = { endDayCooldown: 0 };
 
 function runShot(name) {
   const { garden: sgarden, flags } = stageShot(name, seed);
@@ -72,6 +74,7 @@ function runShot(name) {
   renderer.render(garden, garden.state.day);
 
   let painted = 1;
+  let lastTime = performance.now();
   function paint(now) {
     const dt = Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
@@ -152,9 +155,9 @@ function runGame() {
   });
 
   ui.dayButtonEl.addEventListener('click', () => {
-    if (endDayCooldown <= 0) {
+    if (loopState.endDayCooldown <= 0) {
       endDay();
-      endDayCooldown = 0.3;
+      loopState.endDayCooldown = 0.3;
     }
   });
 
@@ -177,20 +180,14 @@ function runGame() {
     state: () => garden.state,
   };
 
-  // Frame budget: one render pass per rAF, ~16.7ms at the 60fps target.
-  function tick(dt) {
-    if (endDayCooldown > 0) endDayCooldown -= dt;
-    renderer.frame(dt);
-    ui.render(garden, inputCtrl.state.selectedTool, inputCtrl.state.selectedCrop);
-    renderer.render(garden, garden.state.day);
-  }
-  function loop(now) {
-    requestAnimationFrame(loop);
-    const dt = Math.min((now - lastTime) / 1000, 0.05);
-    lastTime = now;
-    tick(dt);
-  }
-  requestAnimationFrame(loop);
+  // Frame budget: the animation-loop body lives in loop.js; hand it a live handle so the
+  // end-of-day cooldown, renderer, ui and input are shared with the rest of main.js.
+  startLoop(loopState, {
+    garden,
+    renderer,
+    ui,
+    input: inputCtrl,
+  });
 }
 
 // pick the bed under a screen point by a raycast against the bed meshes
