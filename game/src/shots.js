@@ -1,79 +1,80 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one plays the real rules forward from a
-// fresh world for a fixed number of steps, steered by a simple autopilot (look ahead each way the
-// paddle could move, keep clear of blocks, chase the lowest coin when that is safe), so the frame
-// is what a short game really looks like and the same seed always gives the same frame.
-import { FIELD, PLAYER, STEP } from './config.js';
-import { EVENT_OVER, KIND_BLOCK } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// The deterministic screenshot scenes behind ?shot=plant|grow|harvest|tools. Each one stages the
+// garden directly (beds, moisture, plants, day, orders) so every capture is stable from the same
+// seed, then returns the flags the loop uses to pick the toolbar highlight and a bed effect.
+import { createGarden, STAGE_GROWING, STAGE_MATURE, STAGE_SPROUT } from './garden.js';
+import { createRandom } from './random.js';
 
-const START_SECONDS = 5;
-const PLAY_SECONDS = 26;
-const END_LIMIT_SECONDS = 600;
-/**
- * How far ahead, in seconds, the autopilot checks each way it could move: the play scene's pilot
- * looks well ahead and keeps all its lives; the end scene's looks only a moment ahead, so it is
- * caught out once the blocks speed up, as a hurried player is.
- */
-const HORIZON_PLAY = 0.7;
-const HORIZON_END = 0.25;
-const SAMPLE = 1 / 30;
-const DIRECTIONS = [0, -1, 1];
-/** Extra room, each side, it keeps between the paddle and a block. */
-const MARGIN = 10;
-
-/** Seconds until moving in `direction` (-1, 0, 1) runs the paddle into a block; Infinity when it never does. */
-function timeToHit(state, direction, horizon) {
-  const player = state.player;
-  for (let t = SAMPLE; t <= horizon; t += SAMPLE) {
-    const x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * t));
-    for (let index = 0; index < state.items.length; index += 1) {
-      const item = state.items[index];
-      if (!item.active || item.kind !== KIND_BLOCK) continue;
-      const y = item.y + item.speed * t;
-      if (y + item.height > player.y && y < player.y + player.height && item.x < x + player.width + MARGIN && item.x + item.width > x - MARGIN) return t;
-    }
-  }
-  return Infinity;
+function setBed(garden, index, crop, stage, progress, moisture, fertilized) {
+  const bed = garden.beds[index];
+  bed.plant = { crop, stage, progress, dryDays: 0, fertilized: fertilized || false, fertDays: fertilized ? 1 : 0 };
+  bed.moisture = moisture;
 }
 
-/** Of the safe ways to move, the one toward the lowest coin (or the centre); else the one that is hit last. */
-function autopilot(state, horizon) {
-  const player = state.player;
-  let coin = null;
-  for (let index = 0; index < state.items.length; index += 1) {
-    const item = state.items[index];
-    if (item.active && item.kind !== KIND_BLOCK && (coin === null || item.y > coin.y)) coin = item;
-  }
-  const target = coin === null ? FIELD.width / 2 : coin.x + coin.width / 2;
-  const centre = player.x + player.width / 2;
-  const wanted = target > centre + 8 ? 1 : target < centre - 8 ? -1 : 0;
-  let best = wanted;
-  let bestTime = timeToHit(state, wanted, horizon);
-  for (let index = 0; index < DIRECTIONS.length && bestTime !== Infinity; index += 1) {
-    const time = timeToHit(state, DIRECTIONS[index], horizon);
-    if (time > bestTime) {
-      bestTime = time;
-      best = DIRECTIONS[index];
-    }
-  }
-  return best;
+function stagePlant(garden) {
+  setBed(garden, 0, 'tomato', STAGE_SPROUT, 0.2, 0.1, false);
+  setBed(garden, 1, 'sunflower', STAGE_SPROUT, 0.3, 0.2, false);
+  setBed(garden, 12, 'pumpkin', STAGE_SPROUT, 0.2, 0.15, false);
+  setBed(garden, 13, 'berry', STAGE_SPROUT, 0.25, 0.3, false);
+  garden.state.coins = 20;
+  garden.state.day = 1;
+  garden.state.harvested = 0;
+  return { showHint: true, tool: 'plant' };
+}
+
+function stageGrow(garden) {
+  setBed(garden, 0, 'tomato', STAGE_SPROUT, 0.3, 0.5, false);
+  setBed(garden, 1, 'tomato', STAGE_GROWING, 0.6, 0.4, false);
+  setBed(garden, 2, 'sunflower', STAGE_SPROUT, 0.3, 0.45, false);
+  setBed(garden, 3, 'sunflower', STAGE_GROWING, 0.55, 0.35, false);
+  setBed(garden, 12, 'pumpkin', STAGE_GROWING, 0.5, 0.4, false);
+  setBed(garden, 13, 'berry', STAGE_SPROUT, 0.35, 0.5, false);
+  setBed(garden, 14, 'berry', STAGE_GROWING, 0.6, 0.45, false);
+  garden.state.coins = 26;
+  garden.state.day = 5;
+  garden.state.weather = 'sunny';
+  garden.state.harvested = 1;
+  return { showHint: false, tool: 'water', waterBed: 3 };
+}
+
+function stageHarvest(garden) {
+  setBed(garden, 0, 'tomato', STAGE_MATURE, 1.2, 0.6, false);
+  setBed(garden, 1, 'sunflower', STAGE_MATURE, 1.4, 0.6, false);
+  setBed(garden, 2, 'pumpkin', STAGE_MATURE, 1.6, 0.6, false);
+  setBed(garden, 3, 'berry', STAGE_MATURE, 1.2, 0.6, false);
+  setBed(garden, 12, 'tomato', STAGE_GROWING, 0.7, 0.4, false);
+  setBed(garden, 13, 'sunflower', STAGE_GROWING, 0.6, 0.4, false);
+  garden.state.coins = 58;
+  garden.state.score = 90;
+  garden.state.day = 11;
+  garden.state.weather = 'sunny';
+  garden.state.harvested = 6;
+  return { showHint: false, tool: 'harvest', sparkleBed: 1 };
+}
+
+function stageTools(garden) {
+  setBed(garden, 0, 'tomato', STAGE_MATURE, 1.1, 0.6, false);
+  setBed(garden, 1, 'sunflower', STAGE_SPROUT, 0.3, 0.5, true);
+  setBed(garden, 2, 'pumpkin', STAGE_GROWING, 0.55, 0.4, false);
+  setBed(garden, 3, 'berry', STAGE_GROWING, 0.6, 0.4, false);
+  setBed(garden, 12, 'tomato', STAGE_SPROUT, 0.3, 0.5, false);
+  setBed(garden, 13, 'pumpkin', STAGE_MATURE, 1.4, 0.6, false);
+  garden.state.coins = 44;
+  garden.state.day = 9;
+  garden.state.weather = 'cloudy';
+  garden.state.harvested = 3;
+  return { showHint: false, tool: 'fertilize' };
 }
 
 /**
- * Set `world` to the named scene (start, play or end; any other name is start) and return the
- * screen to draw over it and the best score to show.
+ * Stage the named scene into a fresh garden and return it plus flags: which tool to highlight,
+ * whether the hint shows, and which bed is watered or sparkling for the frame.
  */
-export function stageShot(name, world) {
-  world.reset();
-  if (name !== 'play' && name !== 'end') {
-    for (let index = 0; index < START_SECONDS / STEP; index += 1) world.step(STEP, 0, true);
-    return { screen: SCREEN_TITLE, best: 0 };
-  }
-  const limit = name === 'end' ? END_LIMIT_SECONDS : PLAY_SECONDS;
-  const horizon = name === 'end' ? HORIZON_END : HORIZON_PLAY;
-  for (let index = 0; index < limit / STEP; index += 1) {
-    if (world.step(STEP, autopilot(world.state, horizon), false) & EVENT_OVER) break;
-  }
-  const over = world.state.lives === 0;
-  return { screen: over ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
+export function stageShot(name, seed) {
+  const garden = createGarden(createRandom(seed));
+  let flags;
+  if (name === 'plant') flags = stagePlant(garden);
+  else if (name === 'grow') flags = stageGrow(garden);
+  else if (name === 'harvest') flags = stageHarvest(garden);
+  else flags = stageTools(garden);
+  return { garden, flags };
 }

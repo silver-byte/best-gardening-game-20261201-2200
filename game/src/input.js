@@ -1,53 +1,89 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot presses (start or
-// restart, pause) are queued as bit flags and taken once by the loop, so a press between two
-// frames is never lost and never counted twice.
+// Keyboard and pointer input. Number keys 1-4 pick the crop to plant; letter keys pick the
+// active tool; dragging on empty space orbits the camera, and the wheel zooms. Clicking
+// a bed applies the active tool through the callback the loop sets.
+import { CROPS, TOOLS } from './config.js';
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+const CROP_KEYS = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4 };
 
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
+function cropForKey(key) {
+  for (const id of Object.keys(CROPS)) {
+    if (CROPS[id].key === key) return id;
+  }
+  return 'tomato';
+}
 
-export function createInput(target) {
-  let left = false;
-  let right = false;
-  let actions = 0;
+export function createInput(canvas, hooks) {
+  const orbit = hooks.orbit;
+  const zoom = hooks.zoom;
+  const state = {
+    selectedTool: 'plant',
+    selectedCrop: 'tomato',
+    justClicked: false,
+    clickX: 0,
+    clickY: 0,
+  };
+
+  function pickTool(id) {
+    state.selectedTool = id;
+  }
 
   window.addEventListener('keydown', (event) => {
-    if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else return;
-    event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointerdown', () => {
-    actions |= ACTION_CONFIRM;
+    if (CROP_KEYS[event.code]) {
+      state.selectedCrop = cropForKey(CROP_KEYS[event.code]);
+      state.selectedTool = 'plant';
+      event.preventDefault();
+      return;
+    }
+    for (const tool of TOOLS) {
+      if (tool.key === event.code) {
+        state.selectedTool = tool.id;
+        event.preventDefault();
+        return;
+      }
+    }
   });
 
+  let lastX = 0;
+  let lastY = 0;
+  let dragging = false;
+
+  canvas.addEventListener('pointerdown', (event) => {
+    lastX = event.clientX;
+    lastY = event.clientY;
+    state.justClicked = true;
+    state.clickX = event.clientX;
+    state.clickY = event.clientY;
+    dragging = true;
+    canvas.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    const dx = event.clientX - lastX;
+    const dy = event.clientY - lastY;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    if (dragging) {
+      orbit(dx, dy);
+      state.justClicked = false;
+    }
+  });
+  canvas.addEventListener('pointerup', () => {
+    dragging = false;
+  });
+  canvas.addEventListener('wheel', (event) => {
+    zoom(event.deltaY);
+  }, { passive: false });
+
   return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    direction() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
+    state,
+    pickTool,
+    takeClick() {
+      const c = state.justClicked;
+      state.justClicked = false;
+      return c;
     },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
+    get position() {
+      return { x: state.clickX, y: state.clickY };
     },
   };
 }

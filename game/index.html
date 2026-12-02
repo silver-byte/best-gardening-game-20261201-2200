@@ -3,17 +3,109 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Block Dodger</title>
+<title>Verdant Vale: Grow, Tend & Harvest</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-  /* Read aloud, never shown: the status line screen readers announce. */
-  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #9fd4f0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  #game:active { cursor: grabbing; }
+
+  #ui { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0;
+    display: flex; gap: 22px; align-items: center;
+    padding: 12px 20px;
+    background: linear-gradient(rgba(20,30,16,0.72), rgba(20,30,16,0));
+    color: #f4f7ea; font-size: 17px; font-weight: 600;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+  }
+  #hud span { white-space: nowrap; }
+  #hud .wsunny { color: #ffd54f; }
+  #hud .wrainy { color: #7fd0ff; }
+  #hud .wcloudy { color: #c8d2b8; }
+  #hud-coins { color: #ffd54f; }
+  #hud-score { color: #b8e6ff; }
+  #hud-day { color: #ffe9a8; }
+  #hud-weather { color: #ffd54f; }
+  #hud-growing { color: #a9e08b; }
+  #hud-harvested { color: #ffc1a8; }
+
+  #orders {
+    position: absolute; top: 66px; right: 18px;
+    width: 200px;
+    background: rgba(28,34,24,0.82);
+    border: 1px solid rgba(255,213,79,0.5);
+    border-radius: 12px; padding: 10px 12px;
+    color: #f4f7ea; font-size: 14px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+  }
+  #orders-title { font-size: 15px; font-weight: 700; color: #ffd54f; margin-bottom: 6px; letter-spacing: 0.5px; }
+  .order { padding: 4px 0; color: #e9efd8; }
+  .order.done { color: #9fe08b; text-decoration: line-through; }
+
+  #hint {
+    position: absolute; bottom: 108px; left: 50%; transform: translateX(-50%);
+    background: rgba(20,28,16,0.78); color: #eef3df;
+    padding: 8px 18px; border-radius: 20px; font-size: 14px;
+    letter-spacing: 0.3px; box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+  }
+  #hint.hidden { display: none; }
+
+  #daybutton {
+    position: absolute; top: 120px; left: 18px;
+    pointer-events: auto; cursor: pointer;
+    background: #ffd54f; color: #3a2c00; font-weight: 700;
+    border: none; border-radius: 10px; padding: 10px 18px; font-size: 16px;
+    box-shadow: 0 3px 8px rgba(0,0,0,0.3);
+  }
+  #daybutton:hover { background: #ffe07a; }
+
+  #toolbar {
+    position: absolute; bottom: 54px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; pointer-events: auto;
+  }
+  .seed {
+    pointer-events: auto; cursor: pointer;
+    background: rgba(44,54,38,0.9); color: #eef3df;
+    border: 1px solid rgba(255,255,255,0.15); border-radius: 10px;
+    padding: 10px 14px; font-size: 14px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    min-width: 84px;
+  }
+  .seed b { color: #ffd54f; font-size: 15px; }
+  .seed.active { border-color: #ffd54f; background: rgba(70,80,52,0.95); box-shadow: 0 0 0 2px rgba(255,213,79,0.5); }
+  .seed.disabled { opacity: 0.55; }
+
+  #tools {
+    position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 6px; pointer-events: auto;
+  }
+  .tool {
+    pointer-events: auto; cursor: pointer;
+    background: rgba(44,54,38,0.9); color: #eef3df;
+    border: 1px solid rgba(255,255,255,0.15); border-radius: 8px;
+    padding: 8px 14px; font-size: 14px;
+  }
+  .tool:hover { background: rgba(60,72,50,0.95); }
+  .tool.active { border-color: #ffd54f; color: #ffd54f; box-shadow: 0 0 0 2px rgba(255,213,79,0.4); }
+
+  #overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(10,16,8,0.55);
+  }
+  #overlay.hidden { display: none; }
+  #panel {
+    background: rgba(28,34,24,0.94); color: #f4f7ea;
+    border-radius: 16px; padding: 30px 44px; text-align: center;
+    border: 1px solid rgba(255,213,79,0.5); box-shadow: 0 8px 30px rgba(0,0,0,0.5);
+    max-width: 460px;
+  }
+  .ptitle { font-size: 32px; font-weight: 800; color: #ffd54f; margin-bottom: 12px; }
+  .pline { font-size: 18px; padding: 6px 0; }
+  .pprompt { font-size: 15px; color: #ffd54f; margin-top: 16px; }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Block Dodger: move the paddle left and right to dodge falling blocks and catch coins"></canvas>
-<p id="status" role="status" aria-live="polite"></p>
+<canvas id="game" aria-label="Verdant Vale: grow, tend and harvest a 3D garden over a fourteen day season"></canvas>
+<script src="vendor/three.min.js"></script>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

@@ -1,18 +1,14 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// Boot and the loop: input is read every frame, the garden is updated, and the renderer paints
+// what is there. Without ?shot it runs the playable game; with ?shot=plant|grow|harvest|tools it
+// stages a deterministic scene, paints it and sets window.__shotReady for a screenshot. A few
+// debug hooks on window.__vv let a scripted play (or a tester) drive the tools and days.
+import { createGarden, TOOL_FERTILIZE, TOOL_HARVEST, TOOL_PLANT, TOOL_SHOVEL, TOOL_WATER } from './garden.js';
+import { createRenderer } from './render3d.js';
+import { createInput } from './input.js';
+import { createUI } from './ui.js';
 import { stageShot } from './shots.js';
-
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
+import { createRandom } from './random.js';
+import { CROPS } from './config.js';
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
@@ -20,114 +16,191 @@ const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
 const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
 
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
+const ui = createUI();
 const renderer = createRenderer(canvas);
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
+// camera orbit/zoom wiring
+function orbit(dx, dy) {
+  const sp = renderer.camera;
+  const azimuth = sp.userData.azimuth = (sp.userData.azimuth ?? 0.6) - dx * 0.004;
+  const polar = sp.userData.polar = Math.max(0.4, Math.min(1.3, (sp.userData.polar ?? 1.0) - dy * 0.003));
+  const radius = sp.userData.radius ?? 15;
+  sp.position.set(
+    Math.cos(azimuth) * Math.sin(polar) * radius,
+    Math.cos(polar) * radius + radius * 0.4,
+    Math.sin(azimuth) * Math.sin(polar) * radius,
+  );
+  sp.lookAt(0, 0.6, 0);
+}
+function zoom(dy) {
+  const sp = renderer.camera;
+  const radius = sp.userData.radius = Math.max(8, Math.min(24, (sp.userData.radius ?? 15) + dy * 0.01));
+  orbit(0, 0);
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
-  }
-}
+const input = createInput(canvas, { orbit, zoom });
+const garden = createGarden(createRandom(seed));
+let lastTime = performance.now();
+let endDayCooldown = 0;
 
 function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
+  const { garden: sgarden, flags } = stageShot(name, seed);
+  // stage the garden into the live object
+  garden.reset();
+  for (let i = 0; i < garden.beds.length; i += 1) {
+    garden.beds[i].plant = sgarden.beds[i].plant;
+    garden.beds[i].moisture = sgarden.beds[i].moisture;
+  }
+  garden.state.coins = sgarden.state.coins;
+  garden.state.score = sgarden.state.score;
+  garden.state.day = sgarden.state.day;
+  garden.state.weather = sgarden.state.weather;
+  garden.state.harvested = sgarden.state.harvested;
+  garden.state.orders.length = 0;
+  for (const o of sgarden.state.orders) garden.state.orders.push({ ...o });
+
+  renderer.sync(garden);
+  input.pickTool(flags.tool);
+  if (flags.waterBed !== undefined) renderer.waterBed(garden.beds[flags.waterBed]);
+  if (flags.sparkleBed !== undefined) renderer.harvestBed(garden.beds[flags.sparkleBed]);
+  ui.setHint(flags.showHint);
+
+  // paint synchronously so a capture that fires on load sees the staged scene
+  const dt0 = 0.016;
+  renderer.frame(dt0);
+  ui.render(garden, input.state.selectedTool, input.state.selectedCrop);
+  renderer.render(garden, garden.state.day);
+
+  let painted = 1;
+  function paint(now) {
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+    renderer.frame(dt);
+    ui.render(garden, input.state.selectedTool, input.state.selectedCrop);
+    renderer.render(garden, garden.state.day);
     painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
+    if (painted < 4) requestAnimationFrame(paint);
     else window.__shotReady = true;
   }
   requestAnimationFrame(paint);
 }
 
+function applyTool(bed, tool) {
+  if (tool === TOOL_PLANT) {
+    const name = garden.plantBed(bed, cropKey(input.state.selectedCrop));
+    if (name) beep(440);
+  } else if (tool === TOOL_WATER) {
+    if (garden.waterBed(bed)) {
+      renderer.waterBed(bed);
+      beep(520);
+    }
+  } else if (tool === TOOL_FERTILIZE) {
+    if (garden.fertilizeBed(bed)) beep(580);
+  } else if (tool === TOOL_HARVEST) {
+    const crop = garden.harvestBed(bed);
+    if (crop) {
+      renderer.harvestBed(bed);
+      beep(660);
+    }
+  } else if (tool === TOOL_SHOVEL) {
+    if (garden.shovelBed(bed)) beep(300);
+  }
+}
+
+function cropKey(id) {
+  return CROPS[id].key;
+}
+
+// ---- tiny WebAudio blips, off by default (M toggles) ----
+let audioOn = false;
+let audioCtx = null;
+function beep(freq) {
+  if (!audioOn) return;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.12);
+}
+
+// ---- day advance & season overlay ----
+function endDay() {
+  if (garden.state.seasonOver) return;
+  garden.stepDay();
+  renderer.sync(garden);
+  if (garden.state.seasonOver) ui.seasonOver(garden);
+  else beep(720);
+}
+
 function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
-
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
+  const inputCtrl = input;
+  window.addEventListener('keydown', (event) => {
+    if (event.code === 'KeyM') {
+      audioOn = !audioOn;
+      if (audioOn) beep(700);
     }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
-      }
-    } else {
-      accumulator = 0;
-    }
-    renderer.draw(world.state, screen, best);
-  }
-
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
+    if (event.code === 'Enter' && garden.state.seasonOver) {
+      garden.reset();
+      ui.hidePanel();
     }
   });
 
-  announce('Block Dodger. Press Space or click to start.');
-  requestAnimationFrame(frame);
+  ui.dayButtonEl.addEventListener('click', () => {
+    if (endDayCooldown <= 0) {
+      endDay();
+      endDayCooldown = 0.3;
+    }
+  });
+
+  // click to apply the tool to a bed
+  canvas.addEventListener('pointerdown', (event) => {
+    const click = inputCtrl.takeClick();
+    if (!click) return;
+    const bed = pickBed(event.clientX, event.clientY);
+    if (bed) applyTool(bed, inputCtrl.state.selectedTool);
+  });
+
+  // expose debug hooks for scripted play
+  window.__vv = {
+    garden,
+    renderer,
+    plant(crop) { return garden.plantBed(garden.beds[0], crop); },
+    water(i) { return garden.waterBed(garden.beds[i ?? 0]); },
+    endDay,
+    stepDay: endDay,
+    state: () => garden.state,
+  };
+
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+    if (endDayCooldown > 0) endDayCooldown -= dt;
+    renderer.frame(dt);
+    ui.render(garden, inputCtrl.state.selectedTool, inputCtrl.state.selectedCrop);
+    renderer.render(garden, garden.state.day);
+  }
+  requestAnimationFrame(loop);
+}
+
+// pick the bed under a screen point by a raycast against the bed meshes
+function pickBed(clientX, clientY) {
+  const ndc = new THREE.Vector2(
+    (clientX / window.innerWidth) * 2 - 1,
+    -(clientY / window.innerHeight) * 2 + 1,
+  );
+  const raycaster = new THREE.Raycaster();
+  raycaster.setFromCamera(ndc, renderer.camera);
+  const hits = raycaster.intersectObjects(renderer.bedMeshes, false);
+  if (hits.length === 0) return null;
+  const idx = hits[0].object.userData.bedIndex;
+  return idx === undefined ? null : garden.beds[idx];
 }
 
 if (shot) runShot(shot);
