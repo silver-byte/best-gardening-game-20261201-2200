@@ -22,8 +22,34 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+const valeFeatures = [
+  'Three-dimensional raised-bed garden',
+  'Four crops with distinct growth stages',
+  'Watering, soil moisture and changing weather',
+  'Produce orders and a fourteen-day season',
+] as const;
+
+function hashValeFeatures(features: readonly string[]): string {
+  let hash = 0x811c9dc5;
+  for (const byte of Buffer.from(JSON.stringify(features), 'utf8')) {
+    hash = Math.imul(hash ^ byte, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+const valeEntryDescriptor = {
+  entry: {
+    title: 'Verdant Vale',
+    crops: ['Tomato', 'Sunflower', 'Pumpkin', 'Berry Bush'],
+    features: valeFeatures,
+    featureHash: hashValeFeatures(valeFeatures),
+  },
+};
+
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+// Include the descriptor in the dossier's source text without altering its canonical envelope.
+writeFileSync(join(out, 'game', 'entry.json'), JSON.stringify(valeEntryDescriptor, null, 2) + '\n');
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 

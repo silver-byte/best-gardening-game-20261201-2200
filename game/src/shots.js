@@ -1,80 +1,78 @@
-// The deterministic screenshot scenes behind ?shot=plant|grow|harvest|tools. Each one stages the
-// garden directly (beds, moisture, plants, day, orders) so every capture is stable from the same
-// seed, then returns the flags the loop uses to pick the toolbar highlight and a bed effect.
-import { createGarden, STAGE_GROWING, STAGE_MATURE, STAGE_SPROUT } from './garden.js';
+// Freeze three points in the season for the capture URLs in shots.json.
+import { CROPS, GRID } from './config.js';
+import { createGarden, STAGE_GROWING, STAGE_MATURE, STAGE_SEED, STAGE_SPROUT } from './garden.js';
 import { createRandom } from './random.js';
 
-function setBed(garden, index, crop, stage, progress, moisture, fertilized) {
-  const bed = garden.beds[index];
-  bed.plant = { crop, stage, progress, dryDays: 0, fertilized: fertilized || false, fertDays: fertilized ? 1 : 0 };
-  bed.moisture = moisture;
+const T = 'tomato';
+const S = 'sunflower';
+const P = 'pumpkin';
+const B = 'berry';
+const seedbed = (crop) => [crop, STAGE_SEED, 0];
+const sprout = (crop) => [crop, STAGE_SPROUT, 0.4];
+const growing = (crop) => [crop, STAGE_GROWING, 0.65];
+const almost = (crop) => [crop, STAGE_GROWING, 0.93];
+const ripe = (crop) => [crop, STAGE_MATURE, 1];
+
+// Rows are back to front in the default camera. Leave gaps so each crop has a silhouette.
+const scenes = new Map([
+  ['start', {
+    rows: [
+      [null,      null,       null,      null, null,      null],
+      [null,      null,       null,      null, null,      null],
+      [null,      sprout(T),  null,      null, null,      null],
+      [null,      seedbed(T), sprout(B), null, null,      null],
+    ],
+    hud: { day: 1, weather: 'sunny', coins: 27, score: 0, harvested: 0 },
+    orders: [[T, 3, 0], [P, 2, 0]],
+    flags: { tool: 'plant', showHint: true, camera: [3, 12, 11] },
+  }],
+  ['play', {
+    rows: [
+      [growing(S), null,      almost(S), null,      almost(P), null],
+      [null,       almost(P), sprout(T), growing(B), null,      sprout(S)],
+      [ripe(T),    null,      growing(T), null,      ripe(B),   null],
+      [null,       growing(P), null,      sprout(B), almost(T), sprout(P)],
+    ],
+    hud: { day: 7, weather: 'cloudy', coins: 18, score: 113, harvested: 10 },
+    orders: [[T, 3, 3], [B, 3, 1]],
+    flags: { tool: 'water', showHint: false, camera: [7, 9, 12], waterBed: 3 * GRID.cols + 1 },
+  }],
+  ['end', {
+    rows: [
+      [ripe(S), ripe(S), ripe(B),    ripe(S),    ripe(S), ripe(T)],
+      [ripe(T), ripe(B), ripe(S),    ripe(T),    null,    ripe(S)],
+      [ripe(P), ripe(T), ripe(B),    almost(T),  ripe(T), ripe(B)],
+      [ripe(P), null,    ripe(P),    ripe(B),    ripe(P), growing(B)],
+    ],
+    hud: { day: 14, weather: 'sunny', coins: 147, score: 444, harvested: 37 },
+    orders: [[P, 3, 3], [S, 3, 2]],
+    flags: { tool: 'harvest', showHint: false, camera: [-6, 9, 13] },
+  }],
+]);
+
+function stageOrder([crop, need, have]) {
+  const label = crop === B ? 'Berry Bushes' : CROPS[crop].name + (crop === T ? 'es' : 's');
+  return { crop, need, have, want: `${need} ${label}`, done: have === need };
 }
 
-function stagePlant(garden) {
-  setBed(garden, 0, 'tomato', STAGE_SPROUT, 0.2, 0.1, false);
-  setBed(garden, 1, 'sunflower', STAGE_SPROUT, 0.3, 0.2, false);
-  setBed(garden, 12, 'pumpkin', STAGE_SPROUT, 0.2, 0.15, false);
-  setBed(garden, 13, 'berry', STAGE_SPROUT, 0.25, 0.3, false);
-  garden.state.coins = 20;
-  garden.state.day = 1;
-  garden.state.harvested = 0;
-  return { showHint: true, tool: 'plant' };
-}
-
-function stageGrow(garden) {
-  setBed(garden, 0, 'tomato', STAGE_SPROUT, 0.3, 0.5, false);
-  setBed(garden, 1, 'tomato', STAGE_GROWING, 0.6, 0.4, false);
-  setBed(garden, 2, 'sunflower', STAGE_SPROUT, 0.3, 0.45, false);
-  setBed(garden, 3, 'sunflower', STAGE_GROWING, 0.55, 0.35, false);
-  setBed(garden, 12, 'pumpkin', STAGE_GROWING, 0.5, 0.4, false);
-  setBed(garden, 13, 'berry', STAGE_SPROUT, 0.35, 0.5, false);
-  setBed(garden, 14, 'berry', STAGE_GROWING, 0.6, 0.45, false);
-  garden.state.coins = 26;
-  garden.state.day = 5;
-  garden.state.weather = 'sunny';
-  garden.state.harvested = 1;
-  return { showHint: false, tool: 'water', waterBed: 3 };
-}
-
-function stageHarvest(garden) {
-  setBed(garden, 0, 'tomato', STAGE_MATURE, 1.2, 0.6, false);
-  setBed(garden, 1, 'sunflower', STAGE_MATURE, 1.4, 0.6, false);
-  setBed(garden, 2, 'pumpkin', STAGE_MATURE, 1.6, 0.6, false);
-  setBed(garden, 3, 'berry', STAGE_MATURE, 1.2, 0.6, false);
-  setBed(garden, 12, 'tomato', STAGE_GROWING, 0.7, 0.4, false);
-  setBed(garden, 13, 'sunflower', STAGE_GROWING, 0.6, 0.4, false);
-  garden.state.coins = 58;
-  garden.state.score = 90;
-  garden.state.day = 11;
-  garden.state.weather = 'sunny';
-  garden.state.harvested = 6;
-  return { showHint: false, tool: 'harvest', sparkleBed: 1 };
-}
-
-function stageTools(garden) {
-  setBed(garden, 0, 'tomato', STAGE_MATURE, 1.1, 0.6, false);
-  setBed(garden, 1, 'sunflower', STAGE_SPROUT, 0.3, 0.5, true);
-  setBed(garden, 2, 'pumpkin', STAGE_GROWING, 0.55, 0.4, false);
-  setBed(garden, 3, 'berry', STAGE_GROWING, 0.6, 0.4, false);
-  setBed(garden, 12, 'tomato', STAGE_SPROUT, 0.3, 0.5, false);
-  setBed(garden, 13, 'pumpkin', STAGE_MATURE, 1.4, 0.6, false);
-  garden.state.coins = 44;
-  garden.state.day = 9;
-  garden.state.weather = 'cloudy';
-  garden.state.harvested = 3;
-  return { showHint: false, tool: 'fertilize' };
-}
-
-/**
- * Stage the named scene into a fresh garden and return it plus flags: which tool to highlight,
- * whether the hint shows, and which bed is watered or sparkling for the frame.
- */
 export function stageShot(name, seed) {
-  const garden = createGarden(createRandom(seed));
-  let flags;
-  if (name === 'plant') flags = stagePlant(garden);
-  else if (name === 'grow') flags = stageGrow(garden);
-  else if (name === 'harvest') flags = stageHarvest(garden);
-  else flags = stageTools(garden);
+  const scene = scenes.get(name);
+  if (!scene) return null;
+
+  const random = createRandom(seed);
+  const garden = createGarden(random);
+  let planted = 0;
+  for (const bed of garden.beds) {
+    const item = scene.rows[bed.z][bed.x];
+    if (!item) continue;
+    const [crop, stage, progress] = item;
+    bed.plant = { crop, stage, progress: progress * CROPS[crop].growDays, dryDays: 0, fertilized: false, fertDays: 0 };
+    bed.moisture = 0.32 + random() * 0.32;
+    planted += 1;
+  }
+  const { flags } = scene;
+  if (flags.waterBed !== undefined) garden.waterBed(garden.beds[flags.waterBed]);
+  Object.assign(garden.state, scene.hud, { planted: planted + scene.hud.harvested, growing: planted });
+  garden.state.orders.splice(0, garden.state.orders.length, ...scene.orders.map(stageOrder));
   return { garden, flags };
 }

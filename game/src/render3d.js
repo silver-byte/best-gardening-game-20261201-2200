@@ -133,6 +133,7 @@ export function createRenderer(canvas) {
   const bedObjects = [];
   const bedMeshes = [];
   const dirtMat = new THREE.MeshLambertMaterial({ color: COLORS.dirt });
+  const wetDirtMat = new THREE.MeshLambertMaterial({ color: 0x553621 });
   const frameMat = new THREE.MeshLambertMaterial({ color: COLORS.wood });
   let bedIndex = 0;
   for (let z = 0; z < GRID.rows; z += 1) {
@@ -156,7 +157,7 @@ export function createRenderer(canvas) {
       bed.add(plantAnchor);
       bed.position.set(bx, 0, bz);
       scene.add(bed);
-      bedObjects.push({ x, z, group: bed, anchor: plantAnchor, plantGroup: null, key: (x * 10 + z) });
+      bedObjects.push({ x, z, group: bed, soil, anchor: plantAnchor, plantGroup: null, key: (x * 10 + z) });
       bedMeshes.push(base, soil);
       bedIndex += 1;
     }
@@ -165,15 +166,15 @@ export function createRenderer(canvas) {
   // ---- transient effects (droplets, sparkles) ----
   const effects = [];
 
-  function spawnWaterDroplets(pos) {
+  function spawnWaterDroplets(pos, random) {
     for (let i = 0; i < 7; i += 1) {
       const drop = new THREE.Mesh(
         new THREE.SphereGeometry(0.045, 5, 4),
         new THREE.MeshLambertMaterial({ color: COLORS.water }),
       );
-      drop.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 0.4, 0.2, (Math.random() - 0.5) * 0.4));
+      drop.position.copy(pos).add(new THREE.Vector3((random() - 0.5) * 1.4, 0.3 + random() * 0.4, (random() - 0.5) * 0.9));
       scene.add(drop);
-      effects.push({ kind: 'drop', mesh: drop, life: 0.9, speed: (0.6 + Math.random() * 0.7) });
+      effects.push({ kind: 'drop', mesh: drop, life: 0.9, speed: 0.6 + random() * 0.7 });
     }
   }
 
@@ -198,6 +199,7 @@ export function createRenderer(canvas) {
     for (const bed of garden.beds) {
       const b = bedObjects.find((o) => o.x === bed.x && o.z === bed.z);
       if (!b) continue;
+      b.soil.material = bed.watered ? wetDirtMat : dirtMat;
       const plant = bed.plant;
       if (plant === null) {
         if (b.plantGroup) {
@@ -272,9 +274,11 @@ export function createRenderer(canvas) {
     }
   }
 
-  function waterBed(bed) {
+  function waterBed(bed, random = Math.random) {
     const b = bedObjects.find((o) => o.x === bed.x && o.z === bed.z);
-    if (b) spawnWaterDroplets(b.anchor.position.clone().setY(SCENE.bedY + 0.1));
+    if (!b) return;
+    b.soil.material = wetDirtMat;
+    spawnWaterDroplets(b.group.position.clone().setY(SCENE.bedY), random);
   }
 
   function harvestBed(bed) {

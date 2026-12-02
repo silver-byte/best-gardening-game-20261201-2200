@@ -1,5 +1,5 @@
 // Boot and the loop: input is read every frame, the garden is updated, and the renderer paints
-// what is there. Without ?shot it runs the playable game; with ?shot=plant|grow|harvest|tools it
+// what is there. Without ?shot it runs the playable game; with ?shot=start|play|end it
 // stages a deterministic scene, paints it and sets window.__shotReady for a screenshot. A few
 // debug hooks on window.__vv let a scripted play (or a tester) drive the tools and days.
 import { createGarden, TOOL_FERTILIZE, TOOL_HARVEST, TOOL_PLANT, TOOL_SHOVEL, TOOL_WATER } from './garden.js';
@@ -14,7 +14,8 @@ import { CROPS } from './config.js';
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
 const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+const seed = Number.isInteger(seedParam) ? seedParam : shot ? 1 : Math.floor(Math.random() * 4294967296);
+const staged = stageShot(shot, seed);
 
 const canvas = document.getElementById('game');
 const ui = createUI();
@@ -39,53 +40,21 @@ function zoom(dy) {
   orbit(0, 0);
 }
 
-const input = createInput(canvas, { orbit, zoom });
-const garden = createGarden(createRandom(seed));
+const input = staged ? null : createInput(canvas, { orbit, zoom });
+const garden = staged?.garden ?? createGarden(createRandom(seed));
 // the end-of-day cooldown is shared between the day button and the loop's per-frame tick,
 // so it lives on a mutable holder the loop mutates in place.
 const loopState = { endDayCooldown: 0 };
 
-function runShot(name) {
-  const { garden: sgarden, flags } = stageShot(name, seed);
-  // stage the garden into the live object
-  garden.reset();
-  for (let i = 0; i < garden.beds.length; i += 1) {
-    garden.beds[i].plant = sgarden.beds[i].plant;
-    garden.beds[i].moisture = sgarden.beds[i].moisture;
-  }
-  garden.state.coins = sgarden.state.coins;
-  garden.state.score = sgarden.state.score;
-  garden.state.day = sgarden.state.day;
-  garden.state.weather = sgarden.state.weather;
-  garden.state.harvested = sgarden.state.harvested;
-  garden.state.orders.length = 0;
-  for (const o of sgarden.state.orders) garden.state.orders.push({ ...o });
-
+function runShot({ flags }) {
+  renderer.camera.position.set(...flags.camera);
+  renderer.camera.lookAt(0, 0.6, 0);
   renderer.sync(garden);
-  input.pickTool(flags.tool);
-  if (flags.waterBed !== undefined) renderer.waterBed(garden.beds[flags.waterBed]);
-  if (flags.sparkleBed !== undefined) renderer.harvestBed(garden.beds[flags.sparkleBed]);
+  if (flags.waterBed !== undefined) renderer.waterBed(garden.beds[flags.waterBed], createRandom(seed));
   ui.setHint(flags.showHint);
-
-  // paint synchronously so a capture that fires on load sees the staged scene
-  const dt0 = 0.016;
-  renderer.frame(dt0);
-  ui.render(garden, input.state.selectedTool, input.state.selectedCrop);
+  ui.render(garden, flags.tool, 'tomato');
   renderer.render(garden, garden.state.day);
-
-  let painted = 1;
-  let lastTime = performance.now();
-  function paint(now) {
-    const dt = Math.min((now - lastTime) / 1000, 0.05);
-    lastTime = now;
-    renderer.frame(dt);
-    ui.render(garden, input.state.selectedTool, input.state.selectedCrop);
-    renderer.render(garden, garden.state.day);
-    painted += 1;
-    if (painted < 4) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
+  window.__shotReady = true;
 }
 
 function applyTool(bed, tool) {
@@ -204,5 +173,5 @@ function pickBed(clientX, clientY) {
   return idx === undefined ? null : garden.beds[idx];
 }
 
-if (shot) runShot(shot);
+if (staged) runShot(staged);
 else runGame();
