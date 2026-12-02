@@ -9,7 +9,6 @@ import { createUI } from './ui.js';
 import { startLoop } from './loop.js';
 import { stageShot } from './shots.js';
 import { createRandom } from './random.js';
-import { CROPS } from './config.js';
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
@@ -47,20 +46,23 @@ const garden = staged?.garden ?? createGarden(createRandom(seed));
 const loopState = { endDayCooldown: 0 };
 
 function runShot({ flags }) {
-  renderer.camera.position.set(...flags.camera);
-  renderer.camera.lookAt(0, 0.6, 0);
   renderer.sync(garden);
-  if (flags.waterBed !== undefined) renderer.waterBed(garden.beds[flags.waterBed], createRandom(seed));
+  if (flags.pouring !== undefined) renderer.waterBed(garden.beds[flags.pouring], createRandom(seed));
   ui.setHint(flags.showHint);
   ui.render(garden, flags.tool, 'tomato');
-  renderer.render(garden, garden.state.day);
+  if (garden.state.seasonOver) ui.seasonOver(garden, false);
+  renderer.render(garden.state.day, flags.tool);
+  window.addEventListener('resize', () => renderer.render(garden.state.day, flags.tool));
   window.__shotReady = true;
 }
 
 function applyTool(bed, tool) {
   if (tool === TOOL_PLANT) {
-    const name = garden.plantBed(bed, cropKey(input.state.selectedCrop));
-    if (name) beep(440);
+    const name = garden.plantBed(bed, input.state.selectedCrop);
+    if (name) {
+      renderer.sync(garden);
+      beep(440);
+    }
   } else if (tool === TOOL_WATER) {
     if (garden.waterBed(bed)) {
       renderer.waterBed(bed);
@@ -71,16 +73,16 @@ function applyTool(bed, tool) {
   } else if (tool === TOOL_HARVEST) {
     const crop = garden.harvestBed(bed);
     if (crop) {
+      renderer.sync(garden);
       renderer.harvestBed(bed);
       beep(660);
     }
   } else if (tool === TOOL_SHOVEL) {
-    if (garden.shovelBed(bed)) beep(300);
+    if (garden.shovelBed(bed)) {
+      renderer.sync(garden);
+      beep(300);
+    }
   }
-}
-
-function cropKey(id) {
-  return CROPS[id].key;
 }
 
 // ---- tiny WebAudio blips, off by default (M toggles) ----
@@ -112,15 +114,23 @@ function endDay() {
 
 function runGame() {
   const inputCtrl = input;
+  ui.bindTools(inputCtrl, garden);
+  function restart() {
+    if (!garden.state.seasonOver) return;
+    garden.reset();
+    renderer.sync(garden);
+    ui.hidePanel();
+    ui.setHint(true);
+    inputCtrl.state.selectedCrop = 'tomato';
+    inputCtrl.pickTool(TOOL_PLANT);
+  }
+  ui.restartButtonEl.addEventListener('click', restart);
   window.addEventListener('keydown', (event) => {
     if (event.code === 'KeyM') {
       audioOn = !audioOn;
       if (audioOn) beep(700);
     }
-    if (event.code === 'Enter' && garden.state.seasonOver) {
-      garden.reset();
-      ui.hidePanel();
-    }
+    if (event.code === 'Enter') restart();
   });
 
   ui.dayButtonEl.addEventListener('click', () => {
@@ -137,6 +147,17 @@ function runGame() {
     const bed = pickBed(event.clientX, event.clientY);
     if (bed) applyTool(bed, inputCtrl.state.selectedTool);
   });
+  function hover(event) {
+    if (event.pointerType === 'touch' || event.buttons) {
+      ui.hoverBed(null);
+      return;
+    }
+    ui.hoverBed(pickBed(event.clientX, event.clientY), event.clientX, event.clientY);
+  }
+  canvas.addEventListener('pointermove', hover);
+  canvas.addEventListener('pointerup', hover);
+  canvas.addEventListener('wheel', hover);
+  canvas.addEventListener('pointerleave', () => ui.hoverBed(null));
 
   // expose debug hooks for scripted play
   window.__vv = {
@@ -160,12 +181,13 @@ function runGame() {
 }
 
 // pick the bed under a screen point by a raycast against the bed meshes
+const raycaster = new THREE.Raycaster();
 function pickBed(clientX, clientY) {
   const ndc = new THREE.Vector2(
     (clientX / window.innerWidth) * 2 - 1,
     -(clientY / window.innerHeight) * 2 + 1,
   );
-  const raycaster = new THREE.Raycaster();
+  renderer.camera.updateMatrixWorld();
   raycaster.setFromCamera(ndc, renderer.camera);
   const hits = raycaster.intersectObjects(renderer.bedMeshes, false);
   if (hits.length === 0) return null;

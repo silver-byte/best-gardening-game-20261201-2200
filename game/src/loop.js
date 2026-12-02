@@ -11,7 +11,7 @@ export function startLoop(state, handle) {
     if (state.endDayCooldown > 0) state.endDayCooldown -= dt;
     handle.renderer.frame(dt);
     handle.ui.render(handle.garden, handle.input.state.selectedTool, handle.input.state.selectedCrop);
-    handle.renderer.render(handle.garden, handle.garden.state.day);
+    handle.renderer.render(handle.garden.state.day, handle.input.state.selectedTool);
   }
   function loop(now) {
     requestAnimationFrame(loop);

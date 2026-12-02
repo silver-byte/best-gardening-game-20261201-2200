@@ -1,7 +1,8 @@
-// The DOM overlay: the top HUD (coins, score, day + weather, plants growing, harvested), the
-// bottom toolbar of tools and crop seeds, and the orders panel. All text is rebuilt only when
-// its value changes so a frame allocates little.
+// The DOM overlay: season HUD and calendar, inventory and orders, tools and bed forecasts.
 import { CROPS, SEASON_DAYS, TOOLS, WEATHER } from './config.js';
+
+const cropMarks = { tomato: '#ff796c', sunflower: '#ffd45b', pumpkin: '#ffa25b', berry: '#d6a1ff' };
+const weatherMarks = { sunny: '☀', cloudy: '☁', rainy: '☂' };
 
 export function createUI() {
   const root = document.createElement('div');
@@ -13,11 +14,20 @@ export function createUI() {
     '  <span id="hud-day">Day 1</span>',
     '  <span id="hud-weather">Sunny</span>',
     '  <span id="hud-growing">Growing 0</span>',
-    '  <span id="hud-harvested">Harvested 0</span>',
     '</div>',
+    '<section id="calendar" aria-labelledby="calendar-title">',
+    '  <div id="calendar-title">Season <span title="New orders posted">⚑ Orders</span></div>',
+    '  <ol id="calendar-days"></ol>',
+    '</section>',
     '<div id="orders"><div id="orders-title">Orders</div></div>',
+    '<section id="inventory" aria-labelledby="inventory-title">',
+    '  <h2 id="inventory-title">Inventory</h2>',
+    '  <table><thead><tr><th scope="col">Crop</th><th scope="col">Seeds</th><th scope="col">Picked</th><th scope="col">Buy</th></tr></thead><tbody>',
+    ...Object.entries(CROPS).map(([id, crop]) => `<tr data-crop="${id}"><th scope="row"><i style="--crop:${cropMarks[id]}"></i>${crop.name}</th><td class="seed-count"></td><td class="produce-count"></td><td><button class="buy-seed" aria-label="Buy ${crop.name} seed for ${crop.seedCost} coins">+${crop.seedCost}</button></td></tr>`),
+    '  </tbody></table>',
+    '</section>',
     '<div id="hint">Plant seeds (1-4), then keep beds watered. Tools: P W F H X</div>',
-    '<div id="daybutton">End Day</div>',
+    '<button type="button" id="daybutton">End Day</button>',
     '<div id="toolbar">',
     '  <button class="seed" data-crop="tomato"><b>1</b>Tomato</button>',
     '  <button class="seed" data-crop="sunflower"><b>2</b>Sunflower</button>',
@@ -25,8 +35,14 @@ export function createUI() {
     '  <button class="seed" data-crop="berry"><b>4</b>Berry Bush</button>',
     '</div>',
     '<div id="tools"></div>',
-    '<div id="overlay" class="hidden"><div id="panel"></div></div>',
-    '<div id="tick"></div>',
+    '<div id="bed-tooltip" role="tooltip" hidden></div>',
+    '<section id="summary" aria-labelledby="summary-title" hidden>',
+    '  <div class="summary-eyebrow">Verdant Vale · Season report</div>',
+    '  <h2 id="summary-title">Season complete</h2>',
+    '  <div class="summary-stats"><div>Final score <strong id="final-score"></strong></div><div>Coins <strong id="final-coins"></strong></div></div>',
+    '  <h3>Harvest totals</h3><dl id="final-produce"></dl>',
+    '  <button type="button" id="restart">Play Again</button>',
+    '</section>',
   ].join('');
 
   document.body.appendChild(root);
@@ -35,10 +51,17 @@ export function createUI() {
   const dayEl = root.querySelector('#hud-day');
   const weatherEl = root.querySelector('#hud-weather');
   const growingEl = root.querySelector('#hud-growing');
-  const harvestedEl = root.querySelector('#hud-harvested');
+  const inventoryRows = [...root.querySelectorAll('#inventory tbody tr')].map((row) => ({
+    id: row.dataset.crop,
+    seeds: row.querySelector('.seed-count'),
+    produce: row.querySelector('.produce-count'),
+    buy: row.querySelector('.buy-seed'),
+  }));
   const ordersEl = root.querySelector('#orders');
-  const overlayEl = root.querySelector('#overlay');
-  const panelEl = root.querySelector('#panel');
+  const calendarEl = root.querySelector('#calendar-days');
+  const summaryEl = root.querySelector('#summary');
+  const restartButtonEl = root.querySelector('#restart');
+  const tooltipEl = root.querySelector('#bed-tooltip');
   const dayButtonEl = root.querySelector('#daybutton');
   const toolsEl = root.querySelector('#tools');
   const hintEl = root.querySelector('#hint');
@@ -54,18 +77,44 @@ export function createUI() {
   }
   const seedButtons = Array.from(root.querySelectorAll('.seed'));
 
-  let cached = {};
-
-  function showPanel(title, lines, prompt) {
-    const html = ['<div class="ptitle">' + title + '</div>'];
-    for (const line of lines) html.push('<div class="pline">' + line + '</div>');
-    html.push('<div class="pprompt">' + prompt + '</div>');
-    panelEl.innerHTML = html.join('');
-    overlayEl.classList.remove('hidden');
+  function bindTools(input, garden) {
+    for (const btn of toolButtons) btn.addEventListener('click', () => input.pickTool(btn.dataset.tool));
+    for (const btn of seedButtons) btn.addEventListener('click', () => {
+      input.state.selectedCrop = btn.dataset.crop;
+      input.pickTool('plant');
+    });
+    for (const { id, buy } of inventoryRows) buy.addEventListener('click', () => garden.buySeed(id));
   }
 
+  const cached = {};
+  let hovered = null;
+
   function hidePanel() {
-    overlayEl.classList.add('hidden');
+    summaryEl.hidden = true;
+    ordersEl.hidden = false;
+    dayButtonEl.hidden = false;
+  }
+
+  function hoverBed(bed, x, y) {
+    hovered = bed ? { bed, x, y } : null;
+    if (!hovered) tooltipEl.hidden = true;
+  }
+
+  function renderHover(garden) {
+    if (!hovered || garden.state.seasonOver) return;
+    const { bed, x, y } = hovered;
+    const { crop, days, moisture } = garden.forecastBed(bed);
+    const title = crop?.name ?? `Empty bed · ${bed.z + 1}.${bed.x + 1}`;
+    const maturity = !crop ? '—' : days === 0 ? 'Ready to harvest' : days === null ? 'After season' : `~${days} ${days === 1 ? 'day' : 'days'}`;
+    const moistureLabel = moisture === null ? '—' : `${Math.round(moisture * 100)}%`;
+    const html = `<strong>${title}</strong><span>Days to maturity <b>${maturity}</b></span><span>Next-day moisture <b>${moistureLabel}</b></span>`;
+    if (cached.tooltip !== html) {
+      cached.tooltip = html;
+      tooltipEl.innerHTML = html;
+    }
+    tooltipEl.hidden = false;
+    tooltipEl.style.left = `${Math.max(8, Math.min(x + 16, window.innerWidth - 230))}px`;
+    tooltipEl.style.top = `${y < window.innerHeight - 95 ? y + 14 : y - 92}px`;
   }
 
   function setHint(visible) {
@@ -95,9 +144,19 @@ export function createUI() {
       cached.growing = s.growing;
       growingEl.textContent = 'Growing ' + s.growing;
     }
-    if (cached.harvested !== s.harvested) {
-      cached.harvested = s.harvested;
-      harvestedEl.textContent = 'Harvested ' + s.harvested;
+    if (cached.calendar !== s.calendar || cached.calendarDay !== s.day) {
+      cached.calendar = s.calendar;
+      cached.calendarDay = s.day;
+      calendarEl.innerHTML = s.calendar.map(({ weather, orders }, i) => {
+        const day = i + 1;
+        const label = `Day ${day} · ${WEATHER[weather].name}${orders ? ` · ${orders} new ${orders === 1 ? 'order' : 'orders'}` : ''}`;
+        return `<li title="${label}" aria-label="${label}" ${day === s.day ? 'aria-current="date"' : ''}><b>${day}</b><span class="w${weather}" aria-hidden="true">${weatherMarks[weather]}</span>${orders ? '<span class="calendar-order" aria-hidden="true">⚑</span>' : ''}</li>`;
+      }).join('');
+    }
+    for (const { id, seeds, produce, buy } of inventoryRows) {
+      if (seeds.textContent !== String(s.seeds[id])) seeds.textContent = s.seeds[id];
+      if (produce.textContent !== String(s.produce[id])) produce.textContent = s.produce[id];
+      buy.disabled = s.seasonOver || s.coins < CROPS[id].seedCost;
     }
     // orders panel
     const orderHtml = ['<div id="orders-title">Orders</div>'];
@@ -117,29 +176,32 @@ export function createUI() {
       const cropId = btn.dataset.crop;
       const active = tool === 'plant' && crop === cropId;
       btn.classList.toggle('active', active);
-      btn.classList.toggle('disabled', s.coins < CROPS[cropId].seedCost);
+      btn.classList.toggle('disabled', s.seeds[cropId] === 0 && s.coins < CROPS[cropId].seedCost);
     }
-    return overlayEl;
+    renderHover(garden);
   }
 
-  function seasonOver(garden) {
+  function seasonOver(garden, playable = true) {
     const s = garden.state;
-    const lines = [
-      'Season complete on Day ' + (s.day - 1) + '.',
-      'Harvested ' + s.harvested + ' crops.',
-      'Coins earned: ' + (s.coins - 40) + '.',
-    ];
-    showPanel('Verdant Vale', lines, 'Press Play Again to grow a new season');
+    summaryEl.querySelector('#final-score').textContent = s.score;
+    summaryEl.querySelector('#final-coins').textContent = s.coins;
+    summaryEl.querySelector('#final-produce').innerHTML = Object.entries(CROPS).map(([id, crop]) => `<div><dt>${crop.name}</dt><dd>${s.produce[id]}</dd></div>`).join('');
+    setHint(false);
+    hoverBed(null);
+    ordersEl.hidden = true;
+    dayButtonEl.hidden = true;
+    restartButtonEl.hidden = !playable;
+    summaryEl.hidden = false;
   }
 
   return {
     render,
-    showPanel,
+    bindTools,
     hidePanel,
+    hoverBed,
     setHint,
     seasonOver,
-    coinsEl,
     dayButtonEl,
-    overlayEl,
+    restartButtonEl,
   };
 }

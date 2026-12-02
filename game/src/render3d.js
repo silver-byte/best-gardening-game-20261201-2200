@@ -1,8 +1,9 @@
 // The three.js scene: camera, lights, the ground plane with its fence, path and props, and the
 // beds. It exposes a small API the loop calls: sync(garden) to rebuild any plant whose stage
 // changed, waterBed to spawn droplets, and harvestBed to spawn a sparkle burst.
-import { COLORS, GRID, SCENE } from './config.js';
+import { BED, COLORS, GRID, SCENE } from './config.js';
 import { buildPlant } from './plants.js';
+import { createWateringCan } from './watering.js';
 
 const PROP_SWAY = 0.02;
 
@@ -18,6 +19,7 @@ export function createRenderer(canvas) {
   scene.fog = new THREE.Fog(COLORS.sky, 20, 42);
 
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 60);
+  const wateringCan = createWateringCan();
 
   // Lights: a warm sun casting soft shadows and a cool fill from the other side.
   const sun = new THREE.DirectionalLight(0xfff2d0, 1.1);
@@ -165,16 +167,20 @@ export function createRenderer(canvas) {
 
   // ---- transient effects (droplets, sparkles) ----
   const effects = [];
+  const dropGeometry = new THREE.SphereGeometry(1, 8, 6);
+  let pourTime = 0;
 
   function spawnWaterDroplets(pos, random) {
-    for (let i = 0; i < 7; i += 1) {
+    for (let i = 0; i < 28; i += 1) {
+      const size = 0.036 + random() * 0.032;
       const drop = new THREE.Mesh(
-        new THREE.SphereGeometry(0.045, 5, 4),
-        new THREE.MeshLambertMaterial({ color: COLORS.water }),
+        dropGeometry,
+        new THREE.MeshBasicMaterial({ color: i % 3 ? 0x79dbff : 0xd5f8ff, transparent: true }),
       );
-      drop.position.copy(pos).add(new THREE.Vector3((random() - 0.5) * 1.4, 0.3 + random() * 0.4, (random() - 0.5) * 0.9));
+      drop.position.copy(pos).add(new THREE.Vector3((random() - 0.5) * 1.4, 0.24 + random() * 1.42, (random() - 0.5) * 0.9));
+      drop.scale.set(size, size * 2.2, size);
       scene.add(drop);
-      effects.push({ kind: 'drop', mesh: drop, life: 0.9, speed: 0.6 + random() * 0.7 });
+      effects.push({ kind: 'drop', mesh: drop, life: 0.9, speed: 0.85 + random() * 0.55 });
     }
   }
 
@@ -209,6 +215,7 @@ export function createRenderer(canvas) {
         continue;
       }
       if (b.plantGroup && b.plantGroup.userData.stage === plant.stage && b.plantGroup.userData.crop === plant.crop) {
+        applyWilt(bed, b);
         continue;
       }
       if (b.plantGroup) b.anchor.remove(b.plantGroup);
@@ -217,39 +224,34 @@ export function createRenderer(canvas) {
       group.userData.crop = plant.crop;
       b.anchor.add(group);
       b.plantGroup = group;
+      applyWilt(bed, b);
     }
   }
 
-  // Apply the moisture/wilt look: dry plants droop and desaturate.
+  // Reuse each mesh's original color so watering reverses the wilt.
   function applyWilt(bed, b) {
-    if (!b.plantGroup) return;
-    const plant = bed.plant;
-    const dry = bed.moisture < 0.2;
+    const dry = bed.moisture < BED.wiltingThreshold;
+    if (b.plantGroup.userData.dry === dry) return;
+    b.plantGroup.userData.dry = dry;
+    b.plantGroup.rotation.z = dry ? -0.2 : 0;
     b.plantGroup.traverse((obj) => {
-      if (obj.isMesh && obj.material) {
-        obj.material = obj.material.clone();
-        if (dry) {
-          obj.material.color.multiplyScalar(0.6);
-          obj.material.color.offsetHSL(0, -0.2, 0.05);
-          obj.rotation.z = -0.18;
-        } else {
-          obj.rotation.z = 0;
-        }
+      if (!obj.isMesh || !obj.material.color) return;
+      if (!obj.userData.healthyMaterial && dry) {
+        obj.userData.healthyMaterial = obj.material;
+        obj.userData.wiltMaterial = obj.material.clone();
+        obj.userData.wiltMaterial.color.multiplyScalar(0.65).offsetHSL(0, -0.24, 0);
       }
+      if (obj.userData.healthyMaterial) obj.material = dry ? obj.userData.wiltMaterial : obj.userData.healthyMaterial;
     });
-    if (plant !== null) {
-      const wilted = dry ? -0.2 : 0;
-      b.plantGroup.userData.wilt = wilted;
-    }
   }
 
   function frame(dt) {
     swayTime += dt;
+    pourTime = Math.max(0, pourTime - dt);
     for (const b of bedObjects) {
       if (!b.plantGroup) continue;
       if (b.plantGroup.userData.stage >= 1) {
         b.plantGroup.rotation.y = Math.sin(swayTime * 1.3 + b.key) * PROP_SWAY;
-        if (b.plantGroup.userData.wilt) b.plantGroup.rotation.z = b.plantGroup.userData.wilt;
       }
     }
     for (let i = effects.length - 1; i >= 0; i -= 1) {
@@ -257,9 +259,8 @@ export function createRenderer(canvas) {
       e.life -= dt;
       if (e.kind === 'drop') {
         e.mesh.position.y -= e.speed * dt;
-        e.mesh.position.x += Math.sin(e.life * 20) * 0.01;
-        e.mesh.material.opacity = Math.max(0, e.life / 0.9);
-        e.mesh.material.transparent = true;
+        e.mesh.material.opacity = Math.max(0, Math.min(1, e.life * 4));
+        if (e.mesh.position.y < SCENE.bedY + 0.09) e.life = 0;
       } else {
         e.mesh.position.x += e.vx * dt;
         e.mesh.position.y += e.vy * dt;
@@ -269,6 +270,8 @@ export function createRenderer(canvas) {
       }
       if (e.life <= 0) {
         scene.remove(e.mesh);
+        if (e.kind !== 'drop') e.mesh.geometry.dispose();
+        e.mesh.material.dispose();
         effects.splice(i, 1);
       }
     }
@@ -278,12 +281,14 @@ export function createRenderer(canvas) {
     const b = bedObjects.find((o) => o.x === bed.x && o.z === bed.z);
     if (!b) return;
     b.soil.material = wetDirtMat;
+    if (b.plantGroup) applyWilt(bed, b);
+    pourTime = 0.8;
     spawnWaterDroplets(b.group.position.clone().setY(SCENE.bedY), random);
   }
 
   function harvestBed(bed) {
     const b = bedObjects.find((o) => o.x === bed.x && o.z === bed.z);
-    if (b) spawnSparkle(b.anchor.position.clone().setY(SCENE.bedY + 0.4));
+    if (b) spawnSparkle(b.group.position.clone().setY(SCENE.bedY + 0.4));
   }
 
   // a soft day tint that shifts slowly with the season's day count
@@ -294,9 +299,10 @@ export function createRenderer(canvas) {
     scene.background.copy(baseSky).multiply(warm);
   }
 
-  function render(garden, day) {
+  function render(day, tool) {
     tintDay(day);
     renderer.render(scene, camera);
+    if (tool === 'water') wateringCan.render(renderer, Math.min(1, pourTime * 2.5));
   }
 
   function resize() {
@@ -306,7 +312,7 @@ export function createRenderer(canvas) {
   }
   window.addEventListener('resize', resize);
 
-  camera.position.set(7, 9, 12);
+  camera.position.set(...SCENE.cameraPosition);
   camera.lookAt(0, 0.6, 0);
 
   return { render, frame, sync, waterBed, harvestBed, resize, scene, camera, bedMeshes };

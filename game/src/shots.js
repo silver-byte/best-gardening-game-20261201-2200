@@ -18,13 +18,13 @@ const scenes = new Map([
   ['start', {
     rows: [
       [null,      null,       null,      null, null,      null],
-      [null,      null,       null,      null, null,      null],
-      [null,      sprout(T),  null,      null, null,      null],
-      [null,      seedbed(T), sprout(B), null, null,      null],
+      [null,      null,       null,      null, seedbed(S), null],
+      [null,      sprout(T),  null, growing(S), null,      null],
+      [null,      seedbed(T), sprout(B), null, sprout(P),  null],
     ],
-    hud: { day: 1, weather: 'sunny', coins: 27, score: 0, harvested: 0 },
+    hud: { day: 1, weather: 'sunny', coins: 27, score: 0, seeds: [2, 1, 1, 2], produce: [0, 0, 0, 0] },
     orders: [[T, 3, 0], [P, 2, 0]],
-    flags: { tool: 'plant', showHint: true, camera: [3, 12, 11] },
+    flags: { tool: 'plant', showHint: true },
   }],
   ['play', {
     rows: [
@@ -33,9 +33,10 @@ const scenes = new Map([
       [ripe(T),    null,      growing(T), null,      ripe(B),   null],
       [null,       growing(P), null,      sprout(B), almost(T), sprout(P)],
     ],
-    hud: { day: 7, weather: 'cloudy', coins: 18, score: 113, harvested: 10 },
+    hud: { day: 7, weather: 'cloudy', coins: 18, score: 113, seeds: [3, 2, 1, 2], produce: [4, 2, 1, 3] },
     orders: [[T, 3, 3], [B, 3, 1]],
-    flags: { tool: 'water', showHint: false, camera: [7, 9, 12], waterBed: 3 * GRID.cols + 1 },
+    wetBeds: [[1, 1], [2, 1], [2, 2], [4, 2], [1, 3], [2, 3], [4, 3]],
+    flags: { tool: 'water', showHint: false, pouring: 3 * GRID.cols + 2 },
   }],
   ['end', {
     rows: [
@@ -44,9 +45,9 @@ const scenes = new Map([
       [ripe(P), ripe(T), ripe(B),    almost(T),  ripe(T), ripe(B)],
       [ripe(P), null,    ripe(P),    ripe(B),    ripe(P), growing(B)],
     ],
-    hud: { day: 14, weather: 'sunny', coins: 147, score: 444, harvested: 37 },
+    hud: { day: 14, weather: 'sunny', coins: 147, score: 444, seeds: [1, 2, 1, 0], produce: [12, 9, 8, 8], seasonOver: true },
     orders: [[P, 3, 3], [S, 3, 2]],
-    flags: { tool: 'harvest', showHint: false, camera: [-6, 9, 13] },
+    flags: { tool: 'harvest', showHint: false },
   }],
 ]);
 
@@ -71,8 +72,17 @@ export function stageShot(name, seed) {
     planted += 1;
   }
   const { flags } = scene;
-  if (flags.waterBed !== undefined) garden.waterBed(garden.beds[flags.waterBed]);
-  Object.assign(garden.state, scene.hud, { planted: planted + scene.hud.harvested, growing: planted });
+  for (const [x, z] of scene.wetBeds ?? []) garden.waterBed(garden.beds[z * GRID.cols + x]);
+  const { seeds, produce, weather, ...hud } = scene.hud;
+  const harvested = produce.reduce((sum, count) => sum + count, 0);
+  for (const { hud: date } of scenes.values()) garden.state.calendar[date.day - 1].weather = date.weather;
+  if (hud.day >= 5) garden.state.calendar[4].orders = 1;
+  if (hud.day >= 10) garden.state.calendar[9].orders = 1;
+  Object.assign(garden.state, hud, { weather, harvested, planted: planted + harvested, growing: planted });
+  Object.keys(CROPS).forEach((id, i) => {
+    garden.state.seeds[id] = seeds[i];
+    garden.state.produce[id] = produce[i];
+  });
   garden.state.orders.splice(0, garden.state.orders.length, ...scene.orders.map(stageOrder));
   return { garden, flags };
 }

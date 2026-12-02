@@ -11,11 +11,13 @@ export const SCENE = {
   bedSpacingX: 2.7,
   bedSpacingZ: 2.2,
   bedY: 0.35,
+  cameraPosition: [3.6, 11, 12.2],
 };
 
 // The season runs for this many days; day 14 ends with a summary.
 export const SEASON_DAYS = 14;
 export const START_COINS = 40;
+export const START_SEEDS = { tomato: 2, sunflower: 1, pumpkin: 1, berry: 1 };
 
 // Each crop: its seed cost, how many days to grow, how thirsty it is and what a mature plant is
 // worth. `tint` colours its leaves/stem; `produce` is what the harvest creates.

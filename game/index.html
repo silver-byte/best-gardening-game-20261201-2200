@@ -20,15 +20,48 @@
     text-shadow: 0 1px 2px rgba(0,0,0,0.5);
   }
   #hud span { white-space: nowrap; }
-  #hud .wsunny { color: #ffd54f; }
-  #hud .wrainy { color: #7fd0ff; }
-  #hud .wcloudy { color: #c8d2b8; }
+  .wsunny { color: #ffd54f; }
+  .wrainy { color: #7fd0ff; }
+  .wcloudy { color: #c8d2b8; }
   #hud-coins { color: #ffd54f; }
   #hud-score { color: #b8e6ff; }
   #hud-day { color: #ffe9a8; }
   #hud-weather { color: #ffd54f; }
   #hud-growing { color: #a9e08b; }
-  #hud-harvested { color: #ffc1a8; }
+
+  #calendar {
+    position: absolute; top: 52px; left: 50%; transform: translateX(-50%);
+    width: min(610px, calc(100% - 24px)); box-sizing: border-box;
+    padding: 7px 9px 9px; color: #f4f7ea; background: rgba(28,34,24,0.92);
+    border: 1px solid rgba(255,213,79,0.5); border-radius: 12px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+  }
+  #calendar-title { display: flex; justify-content: space-between; margin: 0 3px 5px; color: #ffe297; font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+  #calendar-title span { color: #f8bc86; letter-spacing: 0.4px; }
+  #calendar-days { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 3px; margin: 0; padding: 0; list-style: none; }
+  #calendar-days li { display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 0 2px; padding: 2px 0; min-height: 33px; background: #303c2a; border: 1px solid transparent; border-radius: 5px; font-size: 12px; line-height: 14px; pointer-events: auto; }
+  #calendar-days b { flex: 0 0 100%; text-align: center; }
+  #calendar-days [aria-current] { background: #625327; border-color: #ffe189; color: #fff4c2; }
+  .calendar-order { color: #f8bc86; }
+
+  #inventory {
+    position: absolute; top: 66px; left: 18px; width: 224px;
+    box-sizing: border-box; padding: 10px 12px 12px;
+    color: #f4f7ea; background: rgba(28,34,24,0.92);
+    border: 1px solid rgba(255,213,79,0.5); border-radius: 12px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+  }
+  #inventory-title { margin: 0 0 6px; color: #ffd54f; font-size: 15px; letter-spacing: 0.5px; }
+  #inventory table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  #inventory th, #inventory td { padding: 4px 2px; text-align: center; }
+  #inventory th:first-child { text-align: left; white-space: nowrap; }
+  #inventory thead { color: #c8d2b8; font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; }
+  #inventory tbody tr { border-top: 1px solid rgba(232,245,216,0.14); }
+  #inventory i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--crop); margin-right: 5px; }
+  .produce-count { color: #ffdfa0; }
+  .buy-seed { pointer-events: auto; cursor: pointer; border: 0; border-radius: 4px; color: #f8daa2; background: #485137; padding: 2px 4px; font-size: 11px; }
+  .buy-seed:hover { background: #666344; }
+  .buy-seed:disabled { pointer-events: none; opacity: 0.45; }
 
   #orders {
     position: absolute; top: 66px; right: 18px;
@@ -52,7 +85,7 @@
   #hint.hidden { display: none; }
 
   #daybutton {
-    position: absolute; top: 120px; left: 18px;
+    position: absolute; top: 244px; left: 18px;
     pointer-events: auto; cursor: pointer;
     background: #ffd54f; color: #3a2c00; font-weight: 700;
     border: none; border-radius: 10px; padding: 10px 18px; font-size: 16px;
@@ -88,20 +121,26 @@
   .tool:hover { background: rgba(60,72,50,0.95); }
   .tool.active { border-color: #ffd54f; color: #ffd54f; box-shadow: 0 0 0 2px rgba(255,213,79,0.4); }
 
-  #overlay {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: rgba(10,16,8,0.55);
+  #bed-tooltip, #summary {
+    position: absolute; box-sizing: border-box; color: #f4f7ea;
+    background: rgba(26,34,22,0.95); border: 1px solid rgba(255,213,79,0.64);
+    border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.30);
   }
-  #overlay.hidden { display: none; }
-  #panel {
-    background: rgba(28,34,24,0.94); color: #f4f7ea;
-    border-radius: 16px; padding: 30px 44px; text-align: center;
-    border: 1px solid rgba(255,213,79,0.5); box-shadow: 0 8px 30px rgba(0,0,0,0.5);
-    max-width: 460px;
-  }
-  .ptitle { font-size: 32px; font-weight: 800; color: #ffd54f; margin-bottom: 12px; }
-  .pline { font-size: 18px; padding: 6px 0; }
-  .pprompt { font-size: 15px; color: #ffd54f; margin-top: 16px; }
+  #bed-tooltip { width: 222px; padding: 9px 11px; font-size: 12px; }
+  #bed-tooltip strong { display: block; color: #ffe495; font-size: 14px; margin-bottom: 4px; }
+  #bed-tooltip span { display: flex; justify-content: space-between; gap: 6px; padding: 2px 0; color: #d6e5cf; }
+  #bed-tooltip b { color: #f4f7ea; }
+  #summary { top: 66px; right: 18px; width: 224px; padding: 13px 14px 15px; }
+  .summary-eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: #c8d2b8; }
+  #summary-title { margin: 3px 0 10px; color: #ffd54f; font-size: 21px; }
+  .summary-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 11px; }
+  .summary-stats div { padding: 6px 8px; background: #3a462f; border-radius: 6px; color: #e9efda; }
+  .summary-stats strong { display: block; font-size: 20px; line-height: 1.25; color: #ffe29a; }
+  #summary h3 { font-size: 11px; letter-spacing: 0.7px; margin: 11px 0 4px; color: #c8d2b8; text-transform: uppercase; }
+  #final-produce { margin: 0; font-size: 13px; }
+  #final-produce div { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid rgba(232,245,216,0.14); }
+  #final-produce dd { margin: 0; font-weight: 700; color: #ffe29a; }
+  #restart { margin-top: 12px; padding: 6px 10px; border: 0; border-radius: 6px; color: #3a2c00; background: #ffd54f; font-weight: 700; pointer-events: auto; cursor: pointer; }
 </style>
 </head>
 <body>

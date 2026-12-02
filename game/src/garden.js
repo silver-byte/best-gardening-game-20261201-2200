@@ -3,7 +3,7 @@
 // bookkeeping. stepDay() advances one day at once; waterBed/plant/fertilize/harvest/shovel are
 // the tool effects. Nothing here touches the DOM, three.js or the clock, so it is deterministic
 // from the seed and a fixed sequence of calls.
-import { BED, CROPS, GRID, ORDER_BONUS_SCORE, ORDER_REWARD, SEASON_DAYS, START_COINS, WEATHER } from './config.js';
+import { BED, CROPS, GRID, GROW, ORDER_BONUS_SCORE, ORDER_REWARD, SEASON_DAYS, START_COINS, START_SEEDS, WEATHER } from './config.js';
 
 export const TOOL_PLANT = 'plant';
 export const TOOL_WATER = 'water';
@@ -44,7 +44,10 @@ export function createGarden(random) {
     score: 0,
     day: 1,
     weather: 'sunny',
+    calendar: [],
     harvested: 0,
+    seeds: {},
+    produce: {},
     planted: 0,
     growing: 0,
     seasonOver: false,
@@ -52,19 +55,17 @@ export function createGarden(random) {
   };
   const rng = random;
 
-  function cropOfKey(key) {
-    for (const id of Object.keys(CROPS)) {
-      if (CROPS[id].key === key) return CROPS[id];
-    }
-    return null;
-  }
+  const cropIds = Object.keys(CROPS);
+  const cropId = (key) => Object.hasOwn(CROPS, key) ? key : cropIds.find((id) => CROPS[id].key === key);
 
   function dealOrders() {
+    if (orders.length === 2) return;
+    const date = state.calendar[state.day - 1];
     while (orders.length < 2) {
-      const template = ORDER_TEMPLATES[Math.floor(rng() * ORDER_TEMPLATES.length)];
-      const existing = orders.some((o) => o.crop === template.crop);
-      if (existing) continue;
+      const available = ORDER_TEMPLATES.filter((item) => !orders.some((o) => o.crop === item.crop));
+      const template = available[Math.floor(rng() * available.length)];
       orders.push({ crop: template.crop, need: template.count, have: 0, want: template.want, done: false });
+      date.orders += 1;
     }
   }
 
@@ -79,7 +80,13 @@ export function createGarden(random) {
     state.score = 0;
     state.day = 1;
     state.weather = 'sunny';
+    state.calendar = Array.from({ length: SEASON_DAYS }, (_, i) => ({
+      weather: i === 0 ? 'sunny' : WEATHER_LIST[Math.floor(rng() * WEATHER_LIST.length)],
+      orders: 0,
+    }));
     state.harvested = 0;
+    state.seeds = { ...START_SEEDS };
+    state.produce = Object.fromEntries(cropIds.map((id) => [id, 0]));
     state.planted = 0;
     state.growing = 0;
     state.seasonOver = false;
@@ -88,25 +95,35 @@ export function createGarden(random) {
     countGrowing();
   }
 
+  function buySeed(id) {
+    if (!Object.hasOwn(CROPS, id) || state.seasonOver) return false;
+    const crop = CROPS[id];
+    if (state.coins < crop.seedCost) return false;
+    state.coins -= crop.seedCost;
+    state.seeds[id] += 1;
+    return true;
+  }
+
   function plantBed(bed, cropKey) {
     if (bed.plant !== null || state.seasonOver) return null;
-    const crop = cropOfKey(cropKey);
-    if (!crop || state.coins < crop.seedCost) return null;
-    state.coins -= crop.seedCost;
-    bed.plant = { crop: cropKey, stage: STAGE_SEED, progress: 0, dryDays: 0, fertilized: false, fertDays: 0 };
+    const id = cropId(cropKey);
+    if (!id || (state.seeds[id] === 0 && !buySeed(id))) return null;
+    state.seeds[id] -= 1;
+    bed.plant = { crop: id, stage: STAGE_SEED, progress: 0, dryDays: 0, fertilized: false, fertDays: 0 };
     state.planted += 1;
     countGrowing();
-    return crop.name;
+    return CROPS[id].name;
   }
 
   function waterBed(bed) {
+    if (state.seasonOver) return false;
     bed.moisture = BED.fullMoisture;
     bed.watered = true;
     return true;
   }
 
   function fertilizeBed(bed) {
-    if (bed.plant === null || bed.plant.fertilized) return false;
+    if (state.seasonOver || bed.plant === null || bed.plant.fertilized) return false;
     if (state.coins < 1) return false;
     state.coins -= 1;
     bed.plant.fertilized = true;
@@ -115,23 +132,24 @@ export function createGarden(random) {
   }
 
   function shovelBed(bed) {
-    if (bed.plant === null) return false;
+    if (state.seasonOver || bed.plant === null) return false;
     bed.plant = null;
     countGrowing();
     return true;
   }
 
   function harvestBed(bed) {
-    if (bed.plant === null || bed.plant.stage !== STAGE_MATURE) return null;
-    const crop = cropOfKey(bed.plant.crop);
-    if (!crop) return null;
+    if (state.seasonOver || bed.plant === null || bed.plant.stage !== STAGE_MATURE) return null;
+    const id = bed.plant.crop;
+    const crop = CROPS[id];
     const bonus = bed.plant.fertilized ? BED.fertValueBonus : 0;
     const value = crop.harvestValue + bonus;
     state.coins += value;
     state.score += value;
     state.harvested += 1;
+    state.produce[id] += 1;
     for (const order of state.orders) {
-      if (order.crop === crop.name.toLowerCase().replace(' bush', '') && !order.done) {
+      if (order.crop === id && !order.done) {
         order.have += 1;
         if (order.have >= order.need) {
           order.done = true;
@@ -147,29 +165,54 @@ export function createGarden(random) {
     return crop;
   }
 
+  function nextMoisture(bed, weather, moisture = bed.moisture) {
+    if (weather === 'rainy') return BED.fullMoisture;
+    return bed.plant ? Math.max(0, moisture - BED.decayPerDay * WEATHER[weather].dryRate) : moisture;
+  }
+
+  function dailyProgress(moisture, weather, fertDays) {
+    const base = moisture >= BED.growthWaterNeed ? GROW.progressPerWateredDay : GROW.progressPerDryDay;
+    return base * WEATHER[weather].growthScale + (fertDays > 0 ? 0.5 : 0);
+  }
+
+  function forecastBed(bed) {
+    const tomorrow = state.calendar[state.day];
+    const moisture = tomorrow ? nextMoisture(bed, tomorrow.weather) : null;
+    if (!bed.plant) return { moisture, crop: null, days: null };
+    const plant = bed.plant;
+    const crop = CROPS[plant.crop];
+    if (plant.stage === STAGE_MATURE) return { moisture, crop, days: 0 };
+    // Honor today's moisture, then assume daily watering from tomorrow onward.
+    let progress = plant.progress;
+    for (let day = state.day + 1; day <= SEASON_DAYS; day += 1) {
+      const elapsed = day - state.day;
+      const weather = state.calendar[day - 1].weather;
+      const water = elapsed === 1 ? moisture : nextMoisture(bed, weather, BED.fullMoisture);
+      progress += dailyProgress(water, weather, plant.fertDays - elapsed + 1);
+      if (progress >= crop.growDays) return { moisture, crop, days: elapsed };
+    }
+    return { moisture, crop, days: null };
+  }
+
   function stepDay() {
     if (state.seasonOver) return state;
-    state.weather = WEATHER_LIST[Math.floor(rng() * WEATHER_LIST.length)];
-    const weather = WEATHER[state.weather];
+    if (state.day >= SEASON_DAYS) {
+      state.seasonOver = true;
+      return state;
+    }
+    state.day += 1;
+    state.weather = state.calendar[state.day - 1].weather;
     for (const bed of beds) {
       bed.watered = false;
-      if (state.weather === 'rainy') bed.moisture = BED.fullMoisture;
+      bed.moisture = nextMoisture(bed, state.weather);
       const plant = bed.plant;
       if (plant === null) continue;
-      if (state.weather !== 'rainy') {
-        bed.moisture = Math.max(0, bed.moisture - BED.decayPerDay * weather.dryRate);
-      }
       const watered = bed.moisture >= BED.growthWaterNeed;
-      let progress = watered ? 1.0 : 0.25;
       if (watered) plant.dryDays = 0;
       else plant.dryDays += 1;
-      progress *= weather.growthScale;
-      plant.progress += progress;
-      if (plant.fertDays > 0) {
-        plant.progress += 0.5;
-        plant.fertDays -= 1;
-      }
-      const crop = cropOfKey(plant.crop);
+      plant.progress += dailyProgress(bed.moisture, state.weather, plant.fertDays);
+      if (plant.fertDays > 0) plant.fertDays -= 1;
+      const crop = CROPS[plant.crop];
       const marks = [crop.growDays * 0.25, crop.growDays * 0.55, crop.growDays];
       let stage = plant.stage;
       while (stage < STAGE_MATURE && plant.progress >= marks[stage]) {
@@ -177,9 +220,9 @@ export function createGarden(random) {
       }
       plant.stage = stage;
     }
-    state.day += 1;
-    if (state.day > SEASON_DAYS) state.seasonOver = true;
-    state.orders = state.orders.filter((o) => !o.done);
+    for (let i = orders.length - 1; i >= 0; i -= 1) {
+      if (orders[i].done) orders.splice(i, 1);
+    }
     dealOrders();
     countGrowing();
     return state;
@@ -190,5 +233,5 @@ export function createGarden(random) {
   }
 
   reset();
-  return { state, beds, reset, plantBed, waterBed, fertilizeBed, shovelBed, harvestBed, stepDay };
+  return { state, beds, reset, buySeed, plantBed, waterBed, fertilizeBed, shovelBed, harvestBed, stepDay, forecastBed };
 }
