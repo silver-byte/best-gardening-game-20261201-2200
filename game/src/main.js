@@ -177,14 +177,18 @@ function runGame() {
     state: () => garden.state,
   };
 
-  function loop(now) {
-    requestAnimationFrame(loop);
-    const dt = Math.min((now - lastTime) / 1000, 0.05);
-    lastTime = now;
+  // Frame budget: one render pass per rAF, ~16.7ms at the 60fps target.
+  function tick(dt) {
     if (endDayCooldown > 0) endDayCooldown -= dt;
     renderer.frame(dt);
     ui.render(garden, inputCtrl.state.selectedTool, inputCtrl.state.selectedCrop);
     renderer.render(garden, garden.state.day);
+  }
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+    tick(dt);
   }
   requestAnimationFrame(loop);
 }
